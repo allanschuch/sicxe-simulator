@@ -50,7 +50,7 @@ public final class ExternalSymbolTable {
         }
     }
 
-    private static void validateName(String name) {
+    static void validateName(String name) {
         if (name == null || !name.matches("[A-Z_][A-Z0-9_]{0,5}")) {
             throw new IllegalArgumentException("Nome deve ter de 1 a 6 caracteres (letras maiúsculas, números ou _).");
         }

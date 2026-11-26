@@ -5,10 +5,14 @@ import assembler.MacroAssembler;
 import assembler.MacroAssemblyResult;
 import assembler.ObjectProgram;
 import assembler.TwoPassAssembler;
+import loader.LinkingLoaderEngine;
+import loader.LinkedObjectProgram;
 import loader.ObjectLoader;
+import loader.RelocatingLoader;
 import model.machine.SICXEMachine;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Controlador da Máquina Virtual SIC/XE e da integração com o montador.
@@ -212,6 +216,43 @@ public class MachineController {
                 return true;
             } catch (IllegalArgumentException e) {
                 notifyError("Falha ao carregar objeto: " + e.getMessage());
+                return false;
+            }
+        }
+    }
+
+    /**
+     * Para a CPU, liga e carrega os módulos e preserva a entrada para futuros resets.
+     */
+    public boolean loadLinkedPrograms(List<LinkingLoaderEngine.Input> inputs, int address) {
+        synchronized (stateLock) {
+            stopExecution();
+            try {
+                entryPoint = new LinkingLoaderEngine().load(inputs, machine, address);
+                notifyStateChanged();
+                return true;
+            } catch (IllegalArgumentException e) {
+                notifyError("Falha ao ligar e carregar objetos: " + e.getMessage());
+                return false;
+            }
+        }
+    }
+
+    /** Liga os módulos e devolve um objeto SIC/XE ainda relocável, sem tocar na VM. */
+    public LinkedObjectProgram linkObjects(List<LinkingLoaderEngine.Input> inputs) {
+        return new LinkingLoaderEngine().linkOnly(inputs);
+    }
+
+    /** Carrega um objeto ligado, finalizando sua relocação somente neste momento. */
+    public boolean loadRelocatableObject(String source, int address) {
+        synchronized (stateLock) {
+            stopExecution();
+            try {
+                entryPoint = new RelocatingLoader().load(source, machine, address);
+                notifyStateChanged();
+                return true;
+            } catch (IllegalArgumentException e) {
+                notifyError("Falha ao carregar objeto relocável: " + e.getMessage());
                 return false;
             }
         }

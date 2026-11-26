@@ -317,3 +317,65 @@ MEND sem MACRO; MACRO sem MEND; macro definida duas vezes; nome reservado, ausen
 ### 9.6. Limites
 
 Não há montagem condicional (`AIF`/`AGO`), parâmetros por palavra-chave, operador de concatenação `->` nem geração automática de rótulos únicos: um corpo que define rótulo e é expandido duas vezes gera "símbolo definido mais de uma vez" no montador. Os argumentos são texto, sem avaliação de expressões.
+
+## 10. Ligador e Carregador (Quarta Etapa)
+
+O ligador/carregador combina módulos objeto SIC/XE no formato **H/D/R/T/M/E**. A primeira passagem aloca as seções de controle em sequência e constrói a ESTAB; a etapa seguinte resolve referências externas, prepara os trechos de código e dados, aplica as modificações e determina o ponto de entrada.
+
+### 10.1. Registros e validação
+
+O `ObjectProgramReader` lê os registros **H** (cabeçalho), **D** (definições externas), **R** (referências externas), **T** (código e dados), **M** (modificação) e **E** (fim e endereço de entrada opcional). Aceita campos fixos ou separados por `^`, e valida a sintaxe e a ordem dos registros. Cada T contém de 1 a 30 bytes. Um M pode indicar um símbolo com sinal `+` ou `-`, ou representar uma relocação implícita; os endereços e valores são lidos do arquivo sem relocação. `readModule` reúne os registros de uma seção de controle e informa a linha quando encontra um registro inválido.
+
+A **ESTAB**, mantida por `ExternalSymbolTable`, registra seções de controle e definições externas com seus endereços absolutos. `LinkerPassOne` aloca as seções consecutivamente a partir do endereço base escolhido e preenche a tabela. Os endereços de D são tratados como deslocamentos relativos ao início da seção. Nomes duplicados, definições fora da seção e seções que excedem a memória são rejeitados.
+
+`ExternalReferenceResolver` verifica as referências declaradas em R e resolve os símbolos usados nos registros M. Referências ou símbolos não definidos geram `ERR_UNDEFINED_SYMBOL`.
+
+O endereço dos registros T e E pode ser interpretado como relativo à seção ou como endereço de montagem, conforme o modo escolhido para cada módulo. Os endereços de M são deslocamentos relativos à seção.
+
+`SectionImageBuilder` prepara os registros T em imagens temporárias, verificando limites, sobreposições e quais bytes foram inicializados. `ModificationApplier` aplica M a uma cópia da imagem, com soma ou subtração em campos de 1 a 6 meios-bytes, preservando o nibble superior em campos ímpares. Também aplica relocação implícita em campos de 5 ou 6 meios-bytes e verifica overflow. Modificações fora da seção ou sobre bytes não inicializados são rejeitadas.
+
+`EntryPointResolver` calcula o endereço de execução a partir de E e rejeita entradas fora da seção. Usa o mesmo modo de endereço escolhido para T; se nenhum E indicar endereço, usa o início da primeira seção. Se vários registros E indicarem endereço, prevalece o último. O motor também valida que o ponto de entrada corresponde a bytes inicializados.
+
+### 10.2. Classes e responsabilidades
+
+| Classe | Responsabilidade |
+| --- | --- |
+| `ExternalSymbolTable` | Mantém a ESTAB com seções de controle e símbolos externos; verifica duplicidades e limites de endereçamento. |
+| `ObjectProgramReader` | Lê e valida registros H, D, R, T, M e E e reúne os registros de um módulo objeto. |
+| `LinkerPassOne` | Aloca as seções em sequência e registra endereços de seções e símbolos na ESTAB. |
+| `ExternalReferenceResolver` | Confere referências externas e associa os valores dos símbolos às modificações que os utilizam. |
+| `SectionImageBuilder` | Constrói imagens temporárias dos registros T, validando limites, sobreposições e bytes inicializados. |
+| `ModificationApplier` | Aplica modificações explícitas e implícitas, preservando nibbles não modificados e verificando overflow. |
+| `EntryPointResolver` | Converte E para o endereço efetivo de execução ou usa o início da primeira seção quando E não informa endereço. |
+| `LinkingLoaderEngine` | Coordena as etapas e oferece preparação, carga imediata e ligação sem endereço final definido. |
+| `LinkedObjectProgram` | Representa e serializa o objeto combinado ainda relocável, incluindo registros D, R, T, M e E. |
+| `AbsoluteLoader` | Transfere imagens já relocadas para a memória, sem reaplicar modificações. |
+| `RelocatingLoader` | Lê um objeto ligado relocável, finaliza a relocação no endereço escolhido e carrega o programa. |
+
+### 10.3. Modos de operação
+
+**Ligador-relocador:** o método `LinkingLoaderEngine.load` aloca as seções a partir do endereço informado, resolve as referências, aplica as modificações e valida a entrada. Depois de toda a preparação bem-sucedida, `AbsoluteLoader` carrega as imagens na VM e define o PC. Uma falha de validação antes da carga preserva o estado anterior da máquina.
+
+**Somente ligador:** `LinkingLoaderEngine.linkOnly` combina os módulos em offsets relativos, resolve as referências entre eles e gera um objeto combinado no formato SIC/XE. Os registros M necessários para a base final são preservados para que o objeto continue relocável. Posteriormente, `RelocatingLoader` recebe o objeto e o endereço de carga, finaliza as modificações e delega a transferência à memória para `AbsoluteLoader`.
+
+`LinkingLoaderEngine.prepare` reúne as etapas para módulos já lidos e devolve as imagens ligadas e o endereço de entrada sem modificar a VM. `load` prepara e valida todas as imagens antes de reiniciar a máquina, copiar os bytes e ajustar o PC. O chamador deve impedir execução concorrente durante a carga.
+
+### 10.4. Uso pela interface
+
+Na aba **Montador**, selecione **Ligar objetos** e escolha o módulo principal e os demais um por vez, na ordem desejada. Para cada objeto, informe se os endereços de T/E são relativos à seção ou endereços de montagem. Em seguida, escolha:
+
+* **Ligador-relocador: relocar e carregar agora** para informar o endereço de carga e carregar os módulos imediatamente.
+* **Somente ligador: salvar objeto ainda relocável** para salvar o objeto combinado. Para carregá-lo depois, use **Carregar objeto relocável**, selecione o arquivo e informe seu endereço final de carga.
+
+O controlador oferece `loadLinkedPrograms` para o modo ligador-relocador e `linkObjects`/`loadRelocatableObject` para gerar e carregar posteriormente um objeto relocável. Ele interrompe a execução durante a carga, notifica erros e preserva a entrada para o comando **Reset**. A ligação sem carga não altera a VM.
+
+O botão **Abrir objeto** e o carregador existente continuam disponíveis para carregar um único programa.
+
+### 10.5. Teste manual
+
+1. Inicie a interface com `.\executar.cmd` no Windows ou `mvn clean compile exec:java`.
+2. Na aba **Montador**, clique em **Ligar objetos**. Selecione `test-programs/linker-main.obj` e responda **Sim** para adicionar outro módulo; selecione `test-programs/linker-data.obj` e responda **Não**.
+3. Para ambos, escolha **Relativos à seção**. Selecione o modo **Ligador-relocador: relocar e carregar agora** e informe `4000` como endereço de carga.
+4. Na aba da máquina virtual, execute **Step** uma vez. O valor definido pelo símbolo externo `VALUE` deve ser carregado no registrador A (42).
+5. Repita **Ligar objetos** com `test-programs/linker-undefined.obj` como único módulo. Escolha **Relativos à seção**, responda **Não** quando perguntado se deseja adicionar outro módulo e selecione o modo de carga imediata em `4000`. A interface deve apresentar `ERR_UNDEFINED_SYMBOL` para `LOST`, sem substituir o programa já carregado.
+6. Ligue novamente os módulos principal e de dados, mas escolha **Somente ligador** e salve o objeto. Use **Carregar objeto relocável**, abra o arquivo salvo e informe `5000`. Após **Step**, o registrador A também deve conter 42, agora com a relocação concluída durante a carga posterior.

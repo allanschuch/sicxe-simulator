@@ -5,6 +5,10 @@ import assembler.MacroAssembler;
 import assembler.MacroAssemblyResult;
 import assembler.ObjectProgram;
 import controller.MachineController;
+import loader.LinkingLoaderEngine;
+import loader.LinkedObjectProgram;
+import loader.ObjectProgramReader;
+import loader.SectionImageBuilder.TextAddressMode;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -14,6 +18,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -61,7 +67,10 @@ public final class AssemblerPanel extends JPanel {
         JButton open = new JButton("Abrir fonte");
         JButton save = new JButton("Salvar fonte");
         JButton openObject = new JButton("Abrir objeto");
-        for (JButton button : new JButton[] { open, save, assemble, load, exportObject, exportListing, openObject }) {
+        JButton openLinkedObject = new JButton("Carregar objeto relocável");
+        JButton linkObjects = new JButton("Ligar objetos");
+        for (JButton button : new JButton[] { open, save, assemble, load, exportObject, exportListing, openObject,
+                openLinkedObject, linkObjects }) {
             actions.add(button);
         }
         add(actions, BorderLayout.NORTH);
@@ -114,6 +123,8 @@ public final class AssemblerPanel extends JPanel {
             }
         });
         openObject.addActionListener(e -> openObject());
+        openLinkedObject.addActionListener(e -> openLinkedObject());
+        linkObjects.addActionListener(e -> linkObjects());
         updateButtons();
     }
 
@@ -362,6 +373,111 @@ public final class AssemblerPanel extends JPanel {
         } catch (IOException | IllegalArgumentException e) {
             showError(e.getMessage());
         }
+    }
+
+    /** Seleciona os módulos na ordem em que serão alocados e solicita a carga ligada. */
+    private void linkObjects() {
+        List<Path> paths = new ArrayList<>();
+        List<TextAddressMode> modes = new ArrayList<>();
+        while (true) {
+            JFileChooser chooser = chooser("obj");
+            chooser.setDialogTitle(paths.isEmpty() ? "Selecione o módulo principal" : "Selecione o próximo módulo");
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            Path path = chooser.getSelectedFile().toPath();
+            String[] options = { "Relativos à seção", "Endereços de montagem" };
+            int choice = JOptionPane.showOptionDialog(this,
+                    "Como interpretar os endereços T e E de " + path.getFileName() + "?",
+                    "Endereços do módulo", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+                    null, options, options[0]);
+            if (choice < 0) {
+                return;
+            }
+            paths.add(path);
+            modes.add(choice == 0 ? TextAddressMode.SECTION_RELATIVE : TextAddressMode.ASSEMBLY_ADDRESS);
+            int more = JOptionPane.showConfirmDialog(this, "Adicionar outro módulo após " + path.getFileName() + "?",
+                    "Ligar objetos", JOptionPane.YES_NO_CANCEL_OPTION);
+            if (more == JOptionPane.CANCEL_OPTION || more == JOptionPane.CLOSED_OPTION) {
+                return;
+            }
+            if (more == JOptionPane.NO_OPTION) {
+                break;
+            }
+        }
+        try {
+            List<LinkingLoaderEngine.Input> inputs = readLinkedObjects(paths, modes);
+            String[] linkModes = { "Ligador-relocador: relocar e carregar agora",
+                    "Somente ligador: salvar objeto ainda relocável" };
+            int linkMode = JOptionPane.showOptionDialog(this, "Escolha como concluir a ligação.",
+                    "Modo do ligador", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+                    null, linkModes, linkModes[0]);
+            if (linkMode == 0) {
+                int defaultAddress = modes.get(0) == TextAddressMode.ASSEMBLY_ADDRESS
+                        ? inputs.get(0).module().header().startAddress() : 0;
+                Integer address = loadAddress(defaultAddress);
+                if (address != null && controller.loadLinkedPrograms(inputs, address)) {
+                    status.setText(String.format("Módulos ligados e carregados; entrada %06X.",
+                            controller.getEntryPoint()));
+                    showMachine.run();
+                }
+            } else if (linkMode == 1) {
+                LinkedObjectProgram linked = controller.linkObjects(inputs);
+                JFileChooser chooser = chooser("obj");
+                chooser.setDialogTitle("Salvar objeto ligado relocável");
+                chooser.setSelectedFile(Path.of(linked.getName().toLowerCase(java.util.Locale.ROOT) + ".obj").toFile());
+                if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+                    return;
+                }
+                Path path = withExtension(chooser.getSelectedFile().toPath(), "obj");
+                if (!confirmOverwrite(path)) {
+                    return;
+                }
+                Files.writeString(path, linked.serialize(), StandardCharsets.UTF_8);
+                status.setText("Objeto ligado relocável salvo: " + path.getFileName());
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            showError(e.getMessage());
+        }
+    }
+
+    /** Abre um objeto previamente ligado e solicita seu endereço final de carga. */
+    private void openLinkedObject() {
+        JFileChooser chooser = chooser("obj");
+        chooser.setDialogTitle("Abrir objeto ligado relocável");
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        try {
+            String text = Files.readString(chooser.getSelectedFile().toPath(), StandardCharsets.UTF_8);
+            Integer address = loadAddress(0);
+            if (address != null && controller.loadRelocatableObject(text, address)) {
+                status.setText(String.format("Objeto relocado e carregado; entrada %06X.",
+                        controller.getEntryPoint()));
+                showMachine.run();
+            }
+        } catch (IOException e) {
+            showError(e.getMessage());
+        }
+    }
+
+    static List<LinkingLoaderEngine.Input> readLinkedObjects(List<Path> paths, List<TextAddressMode> modes)
+            throws IOException {
+        if (paths.isEmpty() || paths.size() != modes.size()) {
+            throw new IllegalArgumentException("Informe um modo para cada arquivo objeto.");
+        }
+        ObjectProgramReader reader = new ObjectProgramReader();
+        List<LinkingLoaderEngine.Input> inputs = new ArrayList<>();
+        for (int i = 0; i < paths.size(); i++) {
+            Path path = paths.get(i);
+            String text = Files.readString(path, StandardCharsets.UTF_8);
+            try {
+                inputs.add(new LinkingLoaderEngine.Input(reader.readModule(text), modes.get(i)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(path.getFileName() + ": " + e.getMessage(), e);
+            }
+        }
+        return List.copyOf(inputs);
     }
 
     /**

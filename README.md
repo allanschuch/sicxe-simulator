@@ -48,10 +48,8 @@ O resumo do funcionamento, das estruturas e dos comandos do montador está ao fi
 
 Antes de montar, o fonte passa pelo processador de macros (uma passagem, com definições e chamadas aninhadas). O fonte expandido é gravado em `MASMAPRG.ASM` e só então montado. Na interface, use **Montar** normalmente; pelo terminal: `java -cp target/classes assembler.AssemblerCli test-programs/macros.asm`. Exemplo em `test-programs/macros.asm`; detalhes na [seção 9 da documentação](docs/DOCUMENTATION.md#9-processador-de-macros-terceira-etapa).
 
-## Ligador (em desenvolvimento)
+## Ligador e Carregador (Quarta Etapa)
 
-A primeira parte implementa a tabela de símbolos externos **ESTAB** em `loader.ExternalSymbolTable`. Ela registra seções de controle e definições externas com seus endereços absolutos, verifica nomes duplicados e limites de memória e permite consultar as entradas. O endereço de cada seção ainda deve ser informado pelo código chamador; o endereço de uma definição é calculado a partir da seção e do seu deslocamento.
+O ligador SIC/XE combina módulos objeto H/D/R/T/M/E, resolve símbolos externos e oferece dois modos: **ligador-relocador**, que carrega o programa no endereço escolhido, e **somente ligador**, que salva um objeto ligado para relocação e carga posteriores. A interface está na aba **Montador**, nos botões **Ligar objetos** e **Carregar objeto relocável**. O fluxo, as classes e os testes manuais estão descritos na [seção 10 da documentação](docs/DOCUMENTATION.md#10-ligador-e-carregador-quarta-etapa).
 
-Esta tabela ainda não está integrada ao carregador ou à interface. A leitura de registros D/R, a alocação automática de múltiplas seções e a resolução de referências externas ainda não foram implementadas. O carregador existente continua trabalhando com um único programa objeto.
 
-No Windows, `executar.cmd` abre a aplicação. Se o Maven não estiver no PATH, use `.\maven.cmd` no lugar de `mvn` nos comandos acima. Para gerar um JAR executável, use `mvn package` e execute `java -jar target/sicxe-simulator-1.0-SNAPSHOT.jar`.
