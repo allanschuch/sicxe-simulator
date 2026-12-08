@@ -2,6 +2,14 @@
 
 Este projeto é um simulador didático do computador hipotético SIC/XE, desenvolvido em Java para a disciplina de Programação de Sistemas do curso de Ciência da Computação da Universidade Federal de Pelotas (UFPel). O sistema foi projetado com base na arquitetura descrita no livro "System Software: An Introduction to Systems Programming" de Leland L. Beck.
 
+## Integrantes do Grupo
+* Allan Nornberg Schuch
+* Henrique Betemps Barbosa
+* João Vitor Fonseca Ceppo
+* Lemoel da Silva Costa
+* Raiza Coelho Rosa
+* Samuel Oreques de Araújo
+
 ## Pré-requisitos
 Para compilar e executar este simulador, a sua máquina deve possuir:
 * **Java Development Kit (JDK) 21**
